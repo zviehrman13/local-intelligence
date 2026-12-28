@@ -183,3 +183,45 @@ Use one standalone ONNX graph with embedded weights that runs on both CPU and QN
 The runner stages only the supplied graph and a configuration in the test app's private directory. It compares host and device SHA-256 digests and checks for a 64-bit ARM process, advertised QNN support and a successful explicit QNN probe. It rejects missing or mixed kernel placement, nonpositive median timings and CPU cosine agreement below 0.999. The CPU and QNN profile sessions must each record at least one node for their own provider and no nodes for other providers. Failed device checks return a nonzero exit status and retain the diagnostic report when the device returned one.
 
 The report includes raw benchmark results and the ratio of CPU to QNN median latency over five timed runs after warmup. A ratio above one means QNN was faster on this fixture. Verified placement may still be slower. This fixed-input check does not measure task accuracy, sustained performance or battery use. Run `python3 sdks/tests/android_qnn_test.py` to exercise the host verifier without a device.
+
+## Rank local choices in Python
+
+The experimental `local_intelligence_sdk.decisions` module in this checkout handles
+classification and routing with 2–26 named alternatives. A caller supplies a
+scorer that returns one finite logit for each requested letter. You can also
+use `rank({"wait": 1.0, "run": 2.5}, min_margin=2)` directly with existing
+scores. This example abstains because the gap is 1.5.
+
+For Apple silicon, install MLX-VLM separately (tested with 0.8.6). Supply a
+local model directory with a chat template and distinct single-token A–Z
+labels for the options used. The adapter reads the first next-token scores
+and disables thinking in the chat template. It does not download weights.
+
+```python
+from mlx_vlm import load
+from local_intelligence_sdk.decisions import decide, mlx_vlm_scorer
+
+model, processor = load("/path/to/local/model")
+score = mlx_vlm_scorer(model, processor)
+result = decide(
+    "Route a support request.",
+    {"accounts": "Sign-in issues", "billing": "Payment or invoice questions"},
+    {"request": "Where can I find my receipt?"},
+    scorer=score,
+    min_margin=3.0,
+)
+print(result.selected, result.margin, result.ranking)
+```
+
+The option names are returned to the caller. Give each option a complete
+description because the prompt uses the descriptions and letters. Evidence
+must be JSON serializable. Only include records that the caller can access.
+The scorer receives the evidence, so use a trusted local implementation
+for private data.
+
+`selected` is `None` on ties or when the top two logits differ by less than
+`min_margin`. Weights sum to one across listed alternatives and do not measure
+the probability of a correct decision. Validate the margin on held-out data
+for each model and prompt. Handle exceptions and abstentions via your existing
+fallback. Keep permissions and actions under application control. This module
+does not execute actions or change strict retrieval.
